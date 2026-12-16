@@ -1,0 +1,18 @@
+{
+  "pool_11b_cauchy.csv.gz": "ca0c7c161fb403756b0d770b0212276a262ea21460798633d3c238f4bef9da97",
+  "pool_11b_circulant.csv.gz": "27f8b5f3e699688e41c4504eaf484896ae71bbaf0fef3e7136b2c9f7e9a0a5c5",
+  "pool_11b_hadamard.csv.gz": "d9edd9b8021a3d4a4ff5a988e8124f1cf01a3313fbf51a542c96b62349fb3fe4",
+  "pool_11b_hc.csv.gz": "5bb73ebb9a3b0ebfd7ab59b17861f6b5f25e6088d811e00c0ed3f4abc0be1298",
+  "pool_11b_light21.csv.gz": "80054e371be75d084ec150513207969c446db736349280654de0c537a9b4ced0",
+  "pool_11b_old_cauchy.csv.gz": "7060ddc337279f64b7cdf9c181b6c10c4d0ea6b464f59d72c96229c0fe65771d",
+  "pool_11b_old_circulant.csv.gz": "269004989b8016774efbc3a2ca856ffc59058d3b9028009b13ea8fcaaefd87eb",
+  "pool_11b_old_hadamard.csv.gz": "d02c7bf8a5157a6493571cc1a15eeb589821d773603db42e1c9093537af018db",
+  "pool_1c3_cauchy.csv.gz": "836147bb5d9565705e583294cdb83ea454f80957acfba15e86588bcb8e5c89c5",
+  "pool_1c3_circulant.csv.gz": "efdf56d010cbc9ac4af7e2c486a9d791fc083c5bdd73f57ba1cdb3dd80819d68",
+  "pool_1c3_hadamard.csv.gz": "20c452cf26b64ce53272f4719c12acc61420a14caf3e3771156bc3a10816471c",
+  "pool_1c3_hc.csv.gz": "7264e092487fca239f855c998d05cbf4f6db008c4fa7942f8face0a816159ffb",
+  "pool_1c3_light21.csv.gz": "2e145fc06ec65d9ce1d398f6d733a9e0854b28afef5b619cfe427ba7e2e925e2",
+  "pool_1c3_old_cauchy.csv.gz": "0b278de7c4e6219cecb79af376e6fba4d4c851c3d9b435139c8a625ce0f5439c",
+  "pool_1c3_old_circulant.csv.gz": "f46f85fcd1a37320c2b5ec96f2c651529ad38d96ab28907a07d095add74d7c7c",
+  "pool_1c3_old_hadamard.csv.gz": "1c0217652995cec4885ebb57c8f63649744405ffd173b2f5cf4130ab0cac0ab3"
+}
