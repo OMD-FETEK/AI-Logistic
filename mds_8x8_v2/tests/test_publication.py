@@ -32,6 +32,20 @@ class Publication(unittest.TestCase):
             check=True,
         )
 
+    def test_cohort_scope(self):
+        design = ROOT / "design"
+        expected = {
+            f"prior_{p}_{f}.gz" for p in protocol.FIELDS for f in [*protocol.BASE, "hc"]
+        }
+        self.assertEqual({p.name for p in design.glob("prior_*.gz")}, expected)
+        cases = [(p, f, m) for p, f in protocol.CELLS for m in protocol.modes(f)]
+        self.assertEqual(len(cases), 22)
+        self.assertEqual(
+            {m for _, _, m in cases}, {"family", "field", "width", "low_high"}
+        )
+        self.assertEqual(len({(f, m) for _, f, m in cases}) * len(protocol.ML), 99)
+        self.assertEqual(sum(protocol.SPLITS[f][-1] for _, f in protocol.CELLS), 626000)
+
     def test_off_notebook(self):
         notebook = nbformat.read(next(ROOT.glob("09_*.ipynb")), as_version=4)
         with (

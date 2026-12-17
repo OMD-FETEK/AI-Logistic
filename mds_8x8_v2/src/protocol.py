@@ -50,7 +50,7 @@ def sizes(f):
 
 def modes(f):
     if f in BASE:
-        return ("field", "family", "low_high", "random")
+        return ("field", "family", "low_high")
     if f == "hc":
         return ("family",)
     return ("field", "width")
@@ -101,6 +101,7 @@ def settings():
         families=FAMILIES,
         models=MODELS,
         cells=CELLS,
+        e6_modes={f: modes(f) for f in FAMILIES},
         splits=SPLITS,
         size=SIZE,
         fit=FIT,

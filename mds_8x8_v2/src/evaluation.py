@@ -17,7 +17,6 @@ from protocol import (
     SEEDS,
     sizes,
     modes,
-    BASE,
     np,
     pd,
     put,
@@ -97,27 +96,28 @@ def scale_scores():
     filelock("scale", list(DATA.glob("scale_*.pkl")))
 
 
-def labelled(p, f, old=False):
-    s = "random" if old else "x"
-    return pd.read_pickle(DATA / f"labels_{s}_{p}_{f}.pkl")
+def labelled(p, f):
+    return pd.read_pickle(DATA / f"labels_x_{p}_{f}.pkl")
 
 
 def open_labels():
     for seal in ["inputs", "blind", "scale"]:
         verifylock(seal)
+    paths = []
     for p, f in tqdm(CELLS, desc="Paar1 audit"):
-        for s in ["x", "random"] if f in BASE else ["x"]:
-            q = test(p, f) if s == "x" else pd.read_pickle(DATA / f"random_{p}_{f}.pkl")
-            y = st.blocks(p, s + " " + f, q, "paar_all")
-            assert np.array_equal(q.direct, y.direct) and (y.paar <= y.direct).all()
-            out = q[["id", "pool", "tie", "direct", "matrix_hex", "group_key"]].copy()
-            out["paar"] = y.paar
-            out["ns_paar"] = y.ns_paar
-            put(DATA / f"labels_{s}_{p}_{f}.pkl", out)
-            table(f"labels_{s}_{p}_{f}.csv.gz", out)
+        q = test(p, f)
+        y = st.blocks(p, "x " + f, q, "paar_all")
+        assert np.array_equal(q.direct, y.direct) and (y.paar <= y.direct).all()
+        out = q[["id", "pool", "tie", "direct", "matrix_hex", "group_key"]].copy()
+        out["paar"] = y.paar
+        out["ns_paar"] = y.ns_paar
+        path = DATA / f"labels_x_{p}_{f}.pkl"
+        put(path, out)
+        paths.append(path)
+        table(f"labels_x_{p}_{f}.csv.gz", out)
     from protocol import filelock
 
-    filelock("labels", list(DATA.glob("labels_*.pkl")))
+    filelock("labels", paths)
 
 
 def measure(d, y, models, budgets=BUDGETS):
@@ -223,9 +223,9 @@ def compare():
 def transfer_results():
     a = []
     for p, f in tqdm(CELLS, desc="E6"):
+        y = labelled(p, f)
         for mode in modes(f):
             d = pd.read_pickle(DATA / f"shift_{mode}_{p}_{f}.pkl")
-            y = labelled(p, f, mode == "random")
             a.append(
                 pd.DataFrame(measure(d, y, MODELS)).assign(
                     field=p, family=f, transfer=mode

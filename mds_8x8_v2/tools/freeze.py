@@ -22,7 +22,7 @@ for p in ["11b", "1c3"]:
         mask[d.draw] = 1
         store(stem, np.packbits(mask).tobytes())
         meta[stem] = hashlib.sha256(d.to_csv(index=False).encode()).hexdigest()
-    for f in ["hadamard", "circulant", "old_hadamard", "old_circulant", "hc"]:
+    for f in ["hadamard", "circulant", "hc"]:
         d = pd.read_csv(
             Path(sys.argv[2]) / f"pool_{p}_{f}.csv.gz",
             usecols=["matrix_hex", "split", "pool"],

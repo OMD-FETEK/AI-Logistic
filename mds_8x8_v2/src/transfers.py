@@ -22,7 +22,6 @@ from protocol import (
     get,
     np,
     pd,
-    put,
     seedof,
     table,
     test,
@@ -81,7 +80,7 @@ def transfer():
     seed = SEEDS[0]
     logs = []
     for p, f in tqdm(CELLS, desc="E6 transfer"):
-        dest = test(p, f)
+        q = test(p, f)
         for mode in modes(f):
             other, source = p, f
             if mode == "field":
@@ -91,17 +90,16 @@ def transfer():
             if mode == "width":
                 other = {"13": "11b", "19": "1c3", "11b": "13", "1c3": "19"}[p]
                 source = C8 if f == C4 else C4
-            q = dest
             t = fitset(other, source, seed)
             dev = get("x", other, source).query("split=='dev'").reset_index(drop=True)
             key = f"{mode}_{p}_{f}"
             if mode == "field":
-                t = exclude_images(t, other, p, dest)
-                dev = exclude_images(dev, other, p, dest)
+                t = exclude_images(t, other, p, q)
+                dev = exclude_images(dev, other, p, q)
             if mode == "low_high":
                 prior = get("pilot", p, f).query("split!='test'").reset_index(drop=True)
                 prior = extract(p, f, prior)
-                prior = prior.loc[prior.direct < dest.direct.min()]
+                prior = prior.loc[prior.direct < q.direct.min()]
                 t = (
                     prior.query("split=='train'")
                     .sample(frac=1, random_state=seed)
@@ -112,13 +110,6 @@ def transfer():
                     t.direct.max() < q.direct.min()
                     and dev.direct.max() < q.direct.min()
                 )
-            if mode == "random":
-                raw = get("pilot", p, "old_" + f)
-                q = extract(p, f, raw)
-                q["tie"] = np.random.default_rng(seedof(key)).permutation(len(q))
-                q["id"] = key + "-" + q.index.astype(str)
-                put(DATA / f"random_{p}_{f}.pkl", q)
-                table("random_" + p + "_" + f + ".csv.gz", q)
             t = t.reset_index(drop=True)
             dev = dev.reset_index(drop=True)
             assert len(t) >= 512 and len(dev) >= 100
@@ -183,9 +174,7 @@ def permutations():
     paths = [
         p
         for p in DATA.glob("*.pkl")
-        if p.name.startswith(
-            ("main_", "shift_", "perm_", "ablate_", "random_", "audit_")
-        )
+        if p.name.startswith(("main_", "shift_", "perm_", "ablate_", "audit_"))
     ]
     filelock("blind", paths + [RESULT / "dev_choices.csv"])
     print(

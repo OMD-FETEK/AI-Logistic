@@ -42,10 +42,7 @@ def prior(p, f, g):
     assert len(raw) % 11 == 0
     for j in range(0, len(raw), 11):
         row = raw[j : j + 8]
-        if f == "old_circulant":
-            a = bytes(row[(k - i) % 8] for i in range(8) for k in range(8))
-        else:
-            a = expand(f.removeprefix("old_"), row)
+        a = expand(f, row)
         yield (
             a.hex(),
             g.key(a).hex(),
@@ -263,12 +260,11 @@ def create():
     for p, f in CELLS:
         g = Generator(p, order(f))
         if f in BASE:
-            for tag in [f, "old_" + f]:
-                pilot = pd.DataFrame(
-                    prior(p, tag, g),
-                    columns=["matrix_hex", "group_key", "split", "pool"],
-                )
-                save("pilot", p, tag, pilot)
+            pilot = pd.DataFrame(
+                prior(p, f, g),
+                columns=["matrix_hex", "group_key", "split", "pool"],
+            )
+            save("pilot", p, f, pilot)
         path = DATA / f"fresh_{p}_{f}.pkl"
         if not path.exists():
             d = (
