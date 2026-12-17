@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import json
 import os
 import sys
 from pathlib import Path
@@ -46,6 +47,19 @@ class LiveNotebook(NotebookClient):
             )
         return super().process_message(msg, cell, cell_index)
 
+
+# Restore the server settings before importing protocol (module-level constants).
+# Explicit overrides still undergo the usual environment validation.
+if __name__ == "__main__" and sys.argv[1:] == ["09"]:
+    env = HERE.parent / "runs/e1_e9/results/environment.json"
+    if env.is_file():
+        prior = json.loads(env.read_text())["protocol"]
+        for key, field in [
+            ("MDS_JOBS", "workers"),
+            ("MDS_BP_SCOPE", "bp_scope"),
+            ("MDS_PAAR2_NODES", "paar2_nodes"),
+        ]:
+            os.environ.setdefault(key, str(prior[field]))
 
 from protocol import LOCK, OUT, begin, complete
 

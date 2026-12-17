@@ -102,6 +102,39 @@ def settings():
     )
 
 
+def resume_bp_progress_fix(env, current):
+    """Admit only the notebook 09 watchdog patch on top of the 4c24e82 run."""
+    # Keep the original manifest intact: its digest is recorded by notebooks 01-08.
+    if not (LOCK / "08.ok").is_file() or (LOCK / "08.ok").read_text().strip() != sha(
+        env
+    ):
+        return False
+    if (
+        current["files"]["e1_e9/run.py"]
+        != "98da2eddefc31e805c0e3831644af86d5c0c81059d9b9996e94cd314e1d33a59"
+    ):
+        return False
+    if (
+        current["files"]["e1_e9/synthesis.py"]
+        != "0db075cf6715ed15bb5e161d7a8f209b774e5db0b7cd53c426bdccb858e23ced"
+    ):
+        return False
+    original = {
+        "e1_e9/protocol.py": "89f70ec3bd2030fece397b90129e9eb09d71c8c14bcb93139ac4a27e04790b85",
+        "e1_e9/run.py": "fbb3e21e7ce45efc17b58964b5d68c79760a805e32899aac1ba58a9cabdbcb97",
+        "e1_e9/synthesis.py": "ea1e202bf5e4cb535c12c4c7b3dcecf32b81472c425c6f2eedd2ac8cb832787a",
+    }
+    expected = dict(current, files={**current["files"], **original})
+    if expected != json.loads(env.read_text()):
+        return False
+    updated = RESULT / "environment_bp.json"
+    if updated.exists():
+        return json.loads(updated.read_text()) == current
+    write_json(updated, current)
+    print("Resuming BP with the progress fix. Stages 01-08 remain sealed.", flush=True)
+    return True
+
+
 def begin(stage):
     if not __debug__ or WORKERS < 1:
         raise RuntimeError("Check python flags and MDS_JOBS")
@@ -121,7 +154,12 @@ def begin(stage):
         files={str(p.relative_to(ROOT)): st.fingerprint(p) for p in source_files()},
     )
     env = RESULT / "environment.json"
-    if env.exists() and json.loads(env.read_text()) != json.loads(json.dumps(cfg)):
+    current = json.loads(json.dumps(cfg))
+    if (
+        env.exists()
+        and json.loads(env.read_text()) != current
+        and not resume_bp_progress_fix(env, current)
+    ):
         raise RuntimeError(
             "Code, dependencies or protocol changed. Move runs/e1_e9 to a backup before a new run."
         )
@@ -133,7 +171,10 @@ def begin(stage):
 
 
 def complete(stage):
-    (LOCK / f"{stage:02}.ok").write_text(sha(RESULT / "environment.json") + "\n")
+    env = RESULT / "environment.json"
+    if stage == 9 and (RESULT / "environment_bp.json").exists():
+        env = RESULT / "environment_bp.json"
+    (LOCK / f"{stage:02}.ok").write_text(sha(env) + "\n")
 
 
 def table(name, df):

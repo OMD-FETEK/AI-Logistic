@@ -151,11 +151,11 @@ def run_jobs(jobs, method, name):
 
     rows = []
     started = time.monotonic()
-    last = 0
+    last_snapshot = 0
 
     def snapshot():
-        nonlocal last
-        last = time.monotonic()
+        nonlocal last_snapshot
+        last_snapshot = time.monotonic()
         write_json(
             RESULT / "E4_progress.json",
             dict(
@@ -163,7 +163,7 @@ def run_jobs(jobs, method, name):
                 done=len(rows),
                 total=len(jobs),
                 active=list(active.values()),
-                session_seconds=last - started,
+                session_seconds=last_snapshot - started,
             ),
         )
         if rows:
@@ -178,21 +178,28 @@ def run_jobs(jobs, method, name):
                 finished, _ = wait(active, timeout=30, return_when=FIRST_COMPLETED)
                 if not finished:
                     message = []
-                    for uid in active:
+                    # Keys are Futures. Values are the IDs used for checkpoint files.
+                    for uid in active.values():
                         path = DATA / "state" / uid[-3:] / (uid + "." + method + ".log")
-                        if path.exists() and path.stat().st_size:
+                        try:
                             with path.open("rb") as fh:
-                                fh.seek(max(0, path.stat().st_size - 256))
-                                last = fh.read().decode(errors="ignore").splitlines()
-                            if last and last[-1].split():
-                                message.append(uid[-6:] + "@" + last[-1].split()[0])
+                                size = fh.seek(0, 2)
+                                fh.seek(max(0, size - 256))
+                                lines = fh.read().decode(errors="ignore").splitlines()
+                        except FileNotFoundError:
+                            # Log not created yet or already removed by the worker.
+                            continue
+                        if lines and lines[-1].split():
+                            message.append(uid[-6:] + "@" + lines[-1].split()[0])
                     bar.set_postfix_str("active gate " + " ".join(message))
                 for future in finished:
                     active.pop(future)
                     rows.append(future.result())
                     bar.update()
                     submit()
-                if time.monotonic() - last >= 300 or (len(rows) == 1 and finished):
+                if time.monotonic() - last_snapshot >= 300 or (
+                    len(rows) == 1 and finished
+                ):
                     snapshot()
             snapshot()
         finally:
