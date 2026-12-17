@@ -9,76 +9,47 @@ import matplotlib as mpl
 mpl.use("Agg")
 from matplotlib import pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap, Normalize
-from matplotlib.ticker import PercentFormatter
+from matplotlib.patches import Rectangle
 
-from protocol import BUDGETS, C4, C8, ML, MODELS, RESULT, np, pd
+from protocol import BUDGETS, C4, C8, MODELS, RESULT, np, pd
 
-WIDTH = 178 / 25.4
-INK, GRAY, RULE = "#142738", "#485966", "#CED7DF"
-BLUE, ORANGE = "#006C9B", "#B44E0D"
-FOCUS = ["Directional", "Adaptive"]
-COLORS = {"Direct": INK, "Directional": BLUE, "Adaptive": ORANGE}
-MARK = {"Direct": "o", "Directional": "s", "Adaptive": "^"}
-STROKE = {"Direct": "-", "Directional": (0, (4, 1.8)), "Adaptive": (0, (1.3, 1.35))}
 FAMS = ["hadamard", "circulant", "hc", C4, C8]
-NAMES = ["Hadamard", "Circulant", "Hadamard–Cauchy", "Cauchy", "Cauchy"]
-DIMS = ["8×8 · 8 bit"] * 3 + ["4×4 · 4 bit", "4×4 · 8 bit"]
-LABELS = dict(
-    zip(
-        MODELS,
-        [
-            "Direct XOR",
-            "OCSVM",
-            "Isolation Forest",
-            "LOF",
-            "ECOD",
-            "COPOD",
-            "Deep SVDD",
-            "QCAD",
-            *FOCUS,
-        ],
-    )
-)
+LABELS = ["Hadamard", "Circulant", "HC", "Cauchy 4", "Cauchy 8"]
+NAMES = [
+    {
+        "Direct": "Direct XOR",
+        "DeepSVDD": "Deep SVDD",
+        "IForest": "Isolation Forest",
+    }.get(m, m)
+    for m in MODELS
+]
+CAPTIONS = {
+    "Fig1_paired_differences": "Paired mean gate differences from Direct XOR and pointwise 95% bootstrap intervals. Each panel has its own horizontal scale. Negative differences favor the named model. Filled circles mark two-sided tests with Holm-adjusted p < 0.05 across all 45 contrasts.",
+    "Fig2_hit_rates": "Share of shortlists containing a pool minimum in percent, averaged over pools and seeds. Each panel covers the same ten methods at five budgets. The six HC pools give coarse estimates. The outlined column marks ten calls.",
+}
 STYLE = {
     "font.family": "DejaVu Sans",
     "font.size": 8,
-    "text.color": INK,
-    "axes.labelcolor": INK,
-    "axes.edgecolor": GRAY,
-    "axes.linewidth": 0.6,
-    "xtick.color": GRAY,
-    "ytick.color": GRAY,
-    "xtick.major.width": 0.6,
-    "ytick.major.width": 0.6,
-    "xtick.major.size": 2.5,
-    "ytick.major.size": 2.5,
     "pdf.fonttype": 42,
-    "ps.fonttype": 42,
-    "svg.fonttype": "path",
-    "svg.hashsalt": "mds-v2",
-    "figure.facecolor": "white",
-    "savefig.facecolor": "white",
     "axes.spines.top": False,
+    "axes.spines.left": False,
     "axes.spines.right": False,
-}
-CAPTIONS = {
-    "fig1_models": """Relative change in mean best Paar1 gate count against Direct XOR at a 1% synthesis budget. Each method selects 10 of 1,000 matrices. Values are 100 times the difference of the two means divided by the Direct XOR mean. Negative values favor the model. Asterisks denote two-sided paired sign-flip tests on gate-count differences with Holm-adjusted p < 0.05 across 45 contrasts. The tests include increases as well as reductions. Each contrast averages five training seeds within a pool before inference.""",
-    "fig2_budget": """Probability of selecting a matrix tied for the minimum Paar1 count in a pool of 1,000, averaged over pools and five training seeds. Markers indicate the five evaluated budgets. The vertical guide marks the primary budget of ten calls. All panels use the same axes. Curves can overlap when the two methods select equivalent candidates. The Hadamard–Cauchy result is based on only six pools.""",
-    "fig3_paired": """Paired difference in the best Paar1 count at ten synthesis calls per 1,000 candidates. Points are mean differences over pools after averaging five seeds. Bars show pointwise 95% percentile intervals from 20,000 bootstrap draws stratified by field representation. The rightmost column gives Holm-adjusted two-sided sign-flip p-values for the full family of 45 contrasts. The intervals are unadjusted. The six Hadamard–Cauchy pools permit only 64 sign assignments. Results for these pools are exploratory.""",
+    "axes.spines.bottom": False,
+    "text.color": "#142331",
+    "xtick.color": "#293b46",
+    "ytick.color": "#1c2b38",
 }
 
 
 def load_tables(src):
     primary = src / "E9_primary.csv"
     summary = src / "E3_summary.csv"
-    if not summary.is_file():
-        summary = src / "Paar1_summary.csv"
     a = pd.read_csv(primary).set_index(["family", "model"])
     b = pd.read_csv(summary).set_index(["family", "model", "budget"])
     if (
         not a.index.is_unique
         or not b.index.is_unique
-        or set(a.index) != set(pd.MultiIndex.from_product([FAMS, ML]))
+        or set(a.index) != set(pd.MultiIndex.from_product([FAMS, MODELS[1:]]))
         or set(b.index) != set(pd.MultiIndex.from_product([FAMS, MODELS, BUDGETS]))
     ):
         raise ValueError("Incomplete model, dataset or budget grid")
@@ -86,6 +57,9 @@ def load_tables(src):
         not np.isfinite(a[["best", "direct", "delta", "lo", "hi", "holm", "groups"]])
         .all()
         .all()
+        or not a.holm.between(0, 1).all()
+        or not (a.lo <= a.hi).all()
+        or not np.isfinite(b.best).all()
         or not b.hit.between(0, 1).all()
     ):
         raise ValueError("Missing measurements or invalid rates")
@@ -105,196 +79,154 @@ def load_tables(src):
     return a, b, [primary, summary]
 
 
-def heatmap(a):
-    fig = plt.figure(figsize=(WIDTH, 3.93))
-    ax = fig.add_axes([0.163, 0.196, 0.827, 0.672])
-    models = FOCUS + [m for m in ML if m not in FOCUS]
-    z = a.change_pct.unstack().loc[FAMS, models].T
-    cmap = LinearSegmentedColormap.from_list(
-        "effect", ["#003953", "#99CDE1", "#F6F8FA", "#ECC09F", "#993F08"]
+def forest(a):
+    d = a.reset_index()
+    ms, names, fs, ns = (
+        MODELS,
+        NAMES,
+        FAMS,
+        LABELS[:3] + ["Cauchy 4-bit", "Cauchy 8-bit"],
     )
-    lim = max(1, np.ceil(np.abs(z.to_numpy()).max() / 5) * 5)
-    image = ax.imshow(z, aspect="auto", cmap=cmap, norm=Normalize(-lim, lim))
-    ax.set_xticks(range(5), [n + "\n" + d for n, d in zip(NAMES, DIMS)])
-    ax.set_yticks(range(9), [LABELS[m] for m in models])
-    ax.tick_params(
-        length=0,
-        top=True,
-        bottom=False,
-        labeltop=True,
-        labelbottom=False,
-        pad=6,
-        labelcolor=INK,
+    f, axs = plt.subplots(
+        1,
+        5,
+        figsize=(6.5, 2.55),
+        gridspec_kw={
+            "left": 0.152,
+            "right": 0.996,
+            "bottom": 0.184,
+            "top": 0.89,
+            "wspace": 0.10,
+        },
     )
-    ax.spines[:].set_visible(False)
-    for x in np.arange(0.5, 4, 1):
-        ax.axvline(x, color="white", lw=1.4)
-    for y in np.arange(0.5, 8, 1):
-        ax.axhline(y, color="white", lw=1.4)
-    for j, f in enumerate(FAMS):
-        for i, m in enumerate(models):
-            v = z.at[m, f]
-            txt = (f"{v:+.2f}" if abs(v) >= 0.005 else "0.00").replace("-", "−")
-            if a.at[(f, m), "holm"] < 0.05:
-                txt += "*"
-            rgb = np.array(cmap(image.norm(v))[:3])
-            linear = np.where(
-                rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
-            )
-            lum = linear @ np.array([0.2126, 0.7152, 0.0722])
-            ax.text(
-                j,
+    for j, (a, fam, t, lim, ticks) in enumerate(
+        zip(
+            axs,
+            fs,
+            ns,
+            [(-79, 9), (-36, 5), (-47, 51), (-1.2, 4.25), (-1.5, 9)],
+            [[-60, -30, 0], [-30, -15, 0], [-30, 0, 30], [0, 1, 2, 3], [0, 4, 8]],
+        )
+    ):
+        bounds = d[d.family == fam]
+        if bounds.lo.min() < lim[0] or bounds.hi.max() > lim[1]:
+            lim = (min(lim[0], bounds.lo.min() - 1), max(lim[1], bounds.hi.max() + 1))
+        a.set_title(t, fontsize=7.8, weight="bold", pad=5)
+        a.set_ylim(8.5, -0.5)
+        a.set_xlim(*lim)
+        a.set_xticks(ticks)
+        a.axvline(0, c="#687783", lw=0.7, zorder=2)
+        for x in (3.5, 5.5, 7.5):
+            a.axhline(x, color="#b6c7cb", lw=0.45)
+        a.set_yticks(range(9), names[1:] if not j else [""] * 9)
+        a.tick_params(axis="both", length=0, pad=2.8)
+        a.tick_params(axis="x", labelsize=7.2)
+        for i, m in enumerate(ms[1:]):
+            e = d[(d.family == fam) & (d.model == m)].iloc[0]
+            if i % 2 == 0:
+                a.axhspan(i - 0.5, i + 0.5, color="#f0f3f5", zorder=0)
+            co = "#00665f" if e.delta < 0 else "#a14616"
+            if abs(e.delta) < 1e-7:
+                co = "#465866"
+            a.plot([e.lo, e.hi], [i, i], color=co, lw=1.2, zorder=3)
+            a.plot(
+                e.delta,
                 i,
-                txt,
-                ha="center",
-                va="center",
-                fontsize=8.6,
-                color="white" if lum < 0.179 else "#07121A" if lum > 0.21 else "black",
+                "o",
+                markersize=4,
+                color=co,
+                markerfacecolor=co if e.holm < 0.05 else "white",
+                markeredgewidth=1,
+                zorder=4,
             )
-    cax = fig.add_axes([0.32, 0.102, 0.52, 0.027])
-    bar = fig.colorbar(
-        image, cax=cax, orientation="horizontal", ticks=np.linspace(-lim, lim, 7)
-    )
-    bar.outline.set_visible(False)
-    bar.ax.tick_params(length=0, pad=2)
-    fig.text(
-        0.58,
-        0.014,
-        "Change in mean best Paar1 gate count relative to Direct XOR (%)",
-        ha="center",
-    )
-    return fig
+    f.text(0.56, 0.025, "Difference in gates from Direct XOR", ha="center", size=8)
+    return f
 
 
 def budget(a, b):
-    fig, axes = plt.subplots(2, 3, figsize=(WIDTH, 4.14))
-    fig.subplots_adjust(
-        left=0.108, bottom=0.155, top=0.898, right=0.982, hspace=0.61, wspace=0.26
+    ms, names, fs = MODELS, NAMES, FAMS
+    b = b.reset_index()
+    counts = [int(a.at[(fam, MODELS[1]), "groups"]) for fam in FAMS]
+    f = plt.figure(figsize=(6.50, 7.18))
+    cmap = LinearSegmentedColormap.from_list(
+        "hit", ["#f6f9fc", "#c6e3e5", "#7dbfbd", "#166c71", "#0d3551"]
     )
-    for i, (ax, f) in enumerate(zip(axes.flat, FAMS)):
-        n = int(a.at[(f, "Directional"), "groups"])
-        ax.set_title(
-            f"({chr(97 + i)})  {NAMES[i]}", fontsize=8.3, fontweight="bold", pad=15
+    assert (
+        len(b) == 250
+        and not b.duplicated(["family", "model", "budget"]).any()
+        and b.hit.between(0, 1).all()
+    )
+    ns = ["Hadamard", "Circulant", "Hadamard–Cauchy", "Cauchy, 4-bit", "Cauchy, 8-bit"]
+    for j, (fam, t, n) in enumerate(zip(fs, ns, counts)):
+        sub = (
+            b[b.family == fam]
+            .pivot(index="model", columns="budget", values="hit")
+            .loc[ms]
+            * 100
         )
-        ax.text(
-            0.5,
-            1.048,
-            f"{DIMS[i]}  ·  {n} pools",
-            transform=ax.transAxes,
-            ha="center",
-            fontsize=7.6,
-            color=GRAY,
-        )
-        ax.set_xscale("log")
-        ax.set_xticks([1, 5, 10, 50, 100], ["1", "5", "10", "50", "100"])
-        ax.minorticks_off()
-        ax.set_xlim(0.83, 127)
-        ax.set_ylim(-0.04, 1.04)
-        ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
-        ax.yaxis.set_major_formatter(PercentFormatter(1, 0))
-        ax.tick_params(labelleft=(i % 3 == 0), labelsize=7.6)
-        ax.grid(axis="y", lw=0.48, color=RULE)
-        ax.axvline(10, color="#97A6B2", lw=0.7, ls=(0, (2, 2)))
-        for m in ["Direct", *FOCUS]:
-            g = b.loc[(f, m)].sort_index()
-            ax.plot(
-                g.index.to_numpy() * 1000,
-                g.hit,
-                marker=MARK[m],
-                ms=4.2 if m == "Direct" else 3.7,
-                markerfacecolor="white" if m != "Directional" else BLUE,
-                markeredgewidth=0.85,
-                label=LABELS[m],
-                lw=1.25,
-                ls=STROKE[m],
-                color=COLORS[m],
+        assert list(sub.columns) == [0.001, 0.005, 0.01, 0.05, 0.1]
+        y = 0.721 - j // 2 * 0.325
+        a = f.add_axes([0.159 + 0.427 * (j % 2), y, 0.407, 0.242])
+        a.imshow(sub, vmin=0, vmax=100, cmap=cmap, aspect="auto")
+        a.set_ylim(9.5, -0.5)
+        a.set_title(t + "  (" + str(n) + " pools)", weight="bold", fontsize=8.15, pad=4)
+        a.set_yticks(range(10), names if j % 2 == 0 else [""] * 10, fontsize=7.8)
+        a.set_xticks(range(5), ["1", "5", "10", "50", "100"], fontsize=7.6)
+        a.tick_params(axis="both", length=0, pad=2.4)
+        for i in range(10):
+            for x in range(5):
+                z = sub.iloc[i, x]
+                clr = cmap(z / 100)
+                light = 0.2126 * clr[0] + 0.7152 * clr[1] + 0.0722 * clr[2]
+                a.text(
+                    x,
+                    i,
+                    ("%.1f" % z if z >= 0.05 or z == 0 else "<0.1"),
+                    ha="center",
+                    va="center",
+                    fontsize=7.65,
+                    color="white" if light < 0.52 else "#102832",
+                    fontweight="bold" if x == 2 else "normal",
+                )
+        for edge in [0.5, 4.5, 6.5, 8.5]:
+            a.axhline(edge, lw=0.59, color="white")
+        a.get_xticklabels()[2].set_weight("bold")
+        a.add_patch(
+            Rectangle(
+                (1.5, -0.5),
+                1,
+                10,
+                fill=False,
+                edgecolor="#1a4054",
+                lw=0.7,
+                clip_on=False,
             )
-    key = axes.flat[-1]
-    key.axis("off")
-    key.legend(
-        *axes.flat[0].get_legend_handles_labels(),
-        loc="center",
-        frameon=False,
-        handlelength=3.2,
-        labelspacing=1.0,
-        fontsize=8.5,
-    )
-    fig.text(
-        0.012, 0.525, "Pool minimum reached", rotation=90, va="center", fontsize=8.5
-    )
-    fig.text(
-        0.54,
-        0.027,
-        "Paar1 synthesis calls per 1,000 candidates (log scale)",
-        ha="center",
-        fontsize=8.5,
-    )
-    return fig
-
-
-def forest(a):
-    fig = plt.figure(figsize=(WIDTH, 4.23))
-    ax = fig.add_axes([0.368, 0.14, 0.31, 0.766])
-    ax.set_ylim(11.9, -0.65)
-    view = a.loc[pd.IndexSlice[:, FOCUS], :]
-    left = min(0, view.lo.min())
-    right = max(0, view.hi.max())
-    pad = max(1, 0.055 * (right - left))
-    ax.set_xlim(left - pad, right + pad)
-    ax.xaxis.set_major_locator(mpl.ticker.MaxNLocator(5))
-    ax.tick_params(axis="x", labelsize=7.7)
-    ax.set_yticks([])
-    ax.spines["left"].set_visible(False)
-    ax.grid(axis="x", color=RULE, lw=0.45)
-    ax.axvline(0, lw=1, color=GRAY)
-
-    def text(x, y, s, **kwargs):
-        ax.text(
-            x,
-            y,
-            s,
-            transform=ax.get_yaxis_transform(),
-            va="center",
-            clip_on=False,
-            **kwargs,
         )
-
-    for x, title, align in [
-        (-1.16, "Dataset", "left"),
-        (-0.484, "Model", "left"),
-        (0.5, "Difference in XOR gates", "center"),
-        (1.43, "Mean [95% CI]", "center"),
-        (1.99, "Holm p", "right"),
-    ]:
-        text(x, -1.31, title, ha=align, fontweight="bold", fontsize=8.1)
-    for i, f in enumerate(FAMS):
-        y = i * 2.6
-        n = int(a.at[(f, "Directional"), "groups"])
-        text(-1.16, y, NAMES[i] if f != "hc" else "Hadamard–Cauchy", fontsize=7.8)
-        text(-1.16, y + 1, f"{DIMS[i]}  ·  n = {n}", fontsize=7.3, color=GRAY)
-        for j, m in enumerate(FOCUS):
-            r = a.loc[(f, m)]
-            text(-0.484, y + j, m, fontsize=7.9, color=COLORS[m])
-            ax.plot([r.lo, r.hi], [y + j] * 2, color=COLORS[m], lw=1.25)
-            ax.plot(r.delta, y + j, marker=MARK[m], color=COLORS[m], ms=4.4)
-            s = f"{r.delta:.2f} [{r.lo:.2f}, {r.hi:.2f}]".replace("-", "−")
-            text(1.43, y + j, s, ha="center", fontsize=7.45)
-            text(
-                1.99,
-                y + j,
-                "<0.001" if r.holm < 0.001 else f"{r.holm:.3f}",
-                ha="right",
-                fontsize=7.55,
-            )
-        ax.axhline(y - 0.81, xmin=-1.16, xmax=1.99, color=RULE, lw=0.6, clip_on=False)
-    fig.text(
-        0.523,
-        0.018,
-        "Negative values favor ML    ·    Positive values favor Direct XOR",
-        ha="center",
-        fontsize=8,
+        a.set_xlabel("Synthesis calls", labelpad=1.3, fontsize=7.55)
+    ax = f.add_axes([0.594, 0.253, 0.375, 0.018])
+    bar = mpl.colorbar.ColorbarBase(
+        ax,
+        cmap=cmap,
+        norm=Normalize(0, 100),
+        orientation="horizontal",
+        ticks=[0, 25, 50, 75, 100],
     )
-    return fig
+    bar.outline.set_visible(False)
+    bar.ax.tick_params(length=0, labelsize=7.7, pad=2)
+    f.text(0.594, 0.289, "Pool minimum retrieved (%)", weight="bold", fontsize=8.5)
+    for i, txt in enumerate(
+        [
+            "Each pool contains 1,000 matrices.",
+            "The outlined column shows the",
+            "primary budget of ten calls.",
+            "",
+            "Rows follow the method families",
+            "in Table 3. All panels use the",
+            "same scale.",
+        ]
+    ):
+        f.text(0.594, 0.193 - 0.0216 * i, txt, fontsize=8.05)
+    return f
 
 
 def render(src=RESULT, out=None):
@@ -316,7 +248,7 @@ def render(src=RESULT, out=None):
     with mpl.rc_context(STYLE):
         for name, fn in zip(
             CAPTIONS,
-            [lambda: heatmap(a), lambda: budget(a, b.sort_index()), lambda: forest(a)],
+            [lambda: forest(a), lambda: budget(a, b)],
         ):
             fig = fn()
             for ext in ["pdf", "svg", "png"]:

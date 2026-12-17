@@ -8,7 +8,8 @@ from protocol import (
     CELLS,
     DATA,
     FIT,
-    ML,
+    ABLATION,
+    MODELS,
     RESULT,
     SEEDS,
     get,
@@ -23,7 +24,7 @@ from protocol import (
     verifylock,
 )
 
-from common import A, B, D, S
+from common import B
 from deep import svdd
 from models_ad import BEHAVIOR, OVER, SHARE, conditional
 from pyod.models.copod import COPOD
@@ -38,18 +39,7 @@ from threadpoolctl import threadpool_limits
 
 
 CORE = ["W"] + BEHAVIOR
-SETS = {
-    "F1": S,
-    "F2": A,
-    "F3": D,
-    "F4": ["W"] + B,
-    "F5": SHARE,
-    "F6": OVER,
-    "F56": SHARE + OVER,
-    "F456": ["W"] + B + SHARE + OVER,
-    "All": S + A + D + ["W"] + B + SHARE + OVER,
-    "Core": CORE,
-}
+SETS = {"F4": ["W"] + B, "F56": SHARE + OVER}
 ID = ["id", "tie", "pool", "direct"]
 WEIGHTS = [0.0, 0.05, 0.15, 0.30, 0.60, 1.0]
 
@@ -199,13 +189,12 @@ def ablate():
         check=True,
     )
     verifylock("inputs")
-    spec = {m + "_" + s: (m, c) for m in ML[:6] for s, c in SETS.items() if s != "Core"}
+    spec = {m + "_" + s: (m, c) for m in ABLATION for s, c in SETS.items()}
     spec.update(
         {
             "Directional_no_W": ("Directional", BEHAVIOR),
             "Directional_W_only": ("Directional", ["W"]),
             "symmetric_Core": ("symmetric", CORE),
-            "symmetric_no_W": ("symmetric", BEHAVIOR),
         }
     )
     for p, f in tqdm(CELLS, desc="E2"):
@@ -213,11 +202,10 @@ def ablate():
         q = test(p, f)
         name = "ablate_" + p + "_" + f
         a = cached(name, t, q, SEEDS[0], spec)
-        a["Context"] = conditional(t, q)
         a["Direct"] = score("Direct", t, q, 0)
         put(DATA / (name + ".pkl"), a)
         table("E2_scores_" + p + "_" + f + ".csv.gz", a)
-    return len(spec) + 2
+    return len(spec) + 1
 
 
 def choose(p, f, t, dev):
@@ -260,7 +248,7 @@ def benchmark():
             key = f"{p}_{f}_{seed}"
             table("dev_" + key + ".csv.gz", d)
             results = cached(
-                "main_" + key, t, q, seed, {m: (m, CORE) for m in ["Direct"] + ML}, w
+                "main_" + key, t, q, seed, {m: (m, CORE) for m in MODELS}, w
             )
             table("E3_scores_" + key + ".csv.gz", results)
             if f == "hc":
@@ -272,7 +260,7 @@ def benchmark():
                     t,
                     small,
                     seed,
-                    {m: (m, CORE) for m in ["Direct"] + ML},
+                    {m: (m, CORE) for m in MODELS},
                     w,
                 )
                 table("E3_scores_hc200_" + key + ".csv.gz", a)

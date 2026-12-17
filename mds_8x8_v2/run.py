@@ -51,19 +51,15 @@ class LiveNotebook(NotebookClient):
 # Restore the server settings before importing protocol (module-level constants).
 # Explicit overrides still undergo the usual environment validation.
 sys.path.insert(0, str(HERE / "src"))
-from run_scope import OUT, BP_SCOPE
+from paths import OUT
 
 if __name__ == "__main__":
     env = OUT / "results/environment.json"
     if env.is_file():
         prior = json.loads(env.read_text())["protocol"]
-        for key, field in [
-            ("MDS_JOBS", "workers"),
-            ("MDS_PAAR2_NODES", "paar2_nodes"),
-        ]:
-            os.environ.setdefault(key, str(prior[field]))
+        os.environ.setdefault("MDS_JOBS", str(prior["workers"]))
 
-from protocol import LOCK, begin, complete
+from protocol import LOCK, begin, complete, sha
 
 
 def run(path):
@@ -94,38 +90,42 @@ def run(path):
 
 def main():
     os.environ["MDS_JOURNAL_RUNNER"] = "1"
-    notebooks = {p.name[:2]: p for p in sorted(HERE.glob("[0-9][0-9]_*.ipynb"))}
+    files = sorted(HERE.glob("[0-9][0-9]_*.ipynb"))
+    if [p.name[:2] for p in files] != [f"{i:02}" for i in range(1, 10)]:
+        sys.exit("Expected one notebook for each stage 01 to 09. Check the checkout.")
+    notebooks = {p.name[:2]: p for p in files}
     parser = argparse.ArgumentParser()
     parser.add_argument("stage", nargs="?", choices=["all", *notebooks], default="all")
     stage = parser.parse_args().stage
     OUT.mkdir(exist_ok=True, parents=True)
-    lock = open(OUT / "run.lock", "a+")
+    with (OUT / "run.lock").open("a+") as lock:
+        execute(stage, notebooks, lock)
+
+
+def execute(stage, notebooks, lock):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("Journal already running")
-    print("BP scope", BP_SCOPE, flush=True)
     begin(1)
-    stages = [s for s in notebooks if int(s) < 90] if stage == "all" else [stage]
+    stages = list(notebooks) if stage == "all" else [stage]
     from archive import package
 
     os.environ["MPLBACKEND"] = "Agg"
     for s in stages:
         nb = notebooks[s]
-        finished = (LOCK / (s + ".ok")).exists() and (
-            OUT / "executed" / nb.name
-        ).exists()
+        marker = LOCK / (s + ".ok")
+        finished = (
+            marker.is_file()
+            and marker.read_text().strip() == sha(OUT / "results/environment.json")
+            and (OUT / "executed" / nb.name).exists()
+        )
         if finished:
             print("✓ checkpoint", s)
         else:
             run(nb)
-        if s in ["08", "09"]:
-            tag = (
-                "paar1" if s == "08" else ("no_bp" if BP_SCOPE == "off" else "complete")
-            )
+        for tag in {"08": ["paar1"], "09": ["tables", "complete"]}.get(s, []):
             if not finished or not (OUT / f"e1_e9_{tag}.zip").exists():
-                if s == "09":
-                    package("tables")
                 package(tag)
 
 

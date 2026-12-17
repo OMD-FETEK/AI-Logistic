@@ -1,4 +1,4 @@
-"""Paar-II sensitivity and optional Boyar-Peralta verification."""
+"""Bounded Paar2 synthesis and verification on the seed-619 shortlists."""
 
 import subprocess as sp
 import time
@@ -6,11 +6,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from protocol import (
     BIN,
-    BP_SCOPE,
     CELLS,
-    C4,
-    C8,
-    DATA,
     HERE,
     MODELS,
     P2_NODES,
@@ -39,20 +35,18 @@ def plan():
     verifylock("blind")
     verifylock("inputs")
     verifylock("labels")
-    for name in ["paar2"] if BP_SCOPE == "off" else ["paar2", "bp"]:
-        src = HERE / f"{name}.cpp"
-        sp.run(
-            [
-                "c++",
-                "-O3",
-                "-std=c++17",
-                "-march=native",
-                str(src),
-                "-o",
-                str(BIN / name),
-            ],
-            check=True,
-        )
+    sp.run(
+        [
+            "c++",
+            "-O3",
+            "-std=c++17",
+            "-march=native",
+            str(HERE / "paar2.cpp"),
+            "-o",
+            str(BIN / "paar2"),
+        ],
+        check=True,
+    )
     rows = []
     for p, f in tqdm(CELLS, desc="E4 lock all shortlists"):
         y = labelled(p, f)
@@ -86,39 +80,31 @@ def plan():
     table("E4_membership.csv", choices)
     table("E4_union.csv", jobs)
     filelock("union", [RESULT / "E4_membership.csv", RESULT / "E4_union.csv"])
-    print("Unique circuits including references", len(jobs), "BP scope", BP_SCOPE)
+    print("Unique circuits including references", len(jobs))
     return jobs
 
 
-def one(job, method):
-    if method == "bp" and BP_SCOPE == "off":
-        raise RuntimeError("BP is disabled for this run")
+def one(job):
     uid = job.id
-    folder = RESULT / method / uid[-3:]
+    folder = RESULT / "paar2" / uid[-3:]
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / (uid + ".txt")
-    state = DATA / "state" / uid[-3:]
-    state.mkdir(exist_ok=True, parents=True)
     mat = binary(job.matrix_hex, job.field)
-    check = state / (uid + ".state")
-    log = state / (uid + "." + method + ".log")
     if not path.exists():
         raw = (
             f"1\n{len(mat)} {len(mat)}\n"
             + "\n".join(" ".join(map(str, line)) for line in mat)
             + "\n"
         )
-        arg = str(check) if method == "bp" else str(P2_NODES)
         before = time.monotonic()
-        with log.open("a") as err:
-            code = sp.check_output(
-                [str(BIN / method), arg], input=raw, text=True, stderr=err
-            )
-        gates = verify(code, mat, 0)
-        if method == "paar2":
-            assert gates == int(code.splitlines()[0].split()[3]) and gates <= int(
-                job.paar
-            )
+        code = sp.check_output(
+            [str(BIN / "paar2"), str(P2_NODES)], input=raw, text=True
+        )
+        assert (
+            verify(code, mat, 0)
+            == int(code.splitlines()[0].split()[3])
+            <= int(job.paar)
+        )
         tmp = path.with_suffix(".tmp")
         tmp.write_text(
             code + f"# last_segment_seconds {time.monotonic() - before:.6f}\n"
@@ -126,15 +112,12 @@ def one(job, method):
         tmp.replace(path)
     text = path.read_text()
     gates = verify(text, mat, 0)
-    if method == "bp":
-        check.unlink(missing_ok=True)
-    log.unlink(missing_ok=True)
-    nodes, finished = (
-        map(int, text.splitlines()[0].split()[1:3]) if method == "paar2" else (None, 1)
-    )
+    nodes, finished, header_gates = map(int, text.splitlines()[0].split()[1:4])
+    assert gates == header_gates <= int(job.paar)
+    assert finished in (0, 1) and (P2_NODES == 0 or nodes <= P2_NODES)
     return dict(
         id=uid,
-        method=method,
+        method="paar2",
         gates=gates,
         nodes=nodes,
         complete=finished,
@@ -143,7 +126,7 @@ def one(job, method):
     )
 
 
-def run_jobs(jobs, method, name):
+def run_jobs(jobs):
     assert jobs.id.is_unique
     it = iter(jobs.itertuples())
     pool = ThreadPoolExecutor(WORKERS)
@@ -152,7 +135,7 @@ def run_jobs(jobs, method, name):
     def submit():
         j = next(it, None)
         if j is not None:
-            active[pool.submit(one, j, method)] = j.id
+            active[pool.submit(one, j)] = j.id
 
     rows = []
     started = time.monotonic()
@@ -164,7 +147,7 @@ def run_jobs(jobs, method, name):
         write_json(
             RESULT / "E4_progress.json",
             dict(
-                stage=name,
+                stage="paar2",
                 done=len(rows),
                 total=len(jobs),
                 active=list(active.values()),
@@ -172,9 +155,9 @@ def run_jobs(jobs, method, name):
             ),
         )
         if rows:
-            table("E4_" + name + "_progress.csv", pd.DataFrame(rows))
+            table("E4_paar2_progress.csv", pd.DataFrame(rows))
 
-    with tqdm(total=len(jobs), desc="E4 " + name, unit="SLP", mininterval=1) as bar:
+    with tqdm(total=len(jobs), desc="E4 Paar2", unit="SLP", mininterval=1) as bar:
         try:
             for _ in range(WORKERS):
                 submit()
@@ -182,21 +165,7 @@ def run_jobs(jobs, method, name):
             while active:
                 finished, _ = wait(active, timeout=30, return_when=FIRST_COMPLETED)
                 if not finished:
-                    message = []
-                    # Keys are Futures. Values are the IDs used for checkpoint files.
-                    for uid in active.values():
-                        path = DATA / "state" / uid[-3:] / (uid + "." + method + ".log")
-                        try:
-                            with path.open("rb") as fh:
-                                size = fh.seek(0, 2)
-                                fh.seek(max(0, size - 256))
-                                lines = fh.read().decode(errors="ignore").splitlines()
-                        except FileNotFoundError:
-                            # Log not created yet or already removed by the worker.
-                            continue
-                        if lines and lines[-1].split():
-                            message.append(uid[-6:] + "@" + lines[-1].split()[0])
-                    bar.set_postfix_str("active gate " + " ".join(message))
+                    bar.set_postfix(active=len(active))
                 for future in finished:
                     active.pop(future)
                     rows.append(future.result())
@@ -209,14 +178,14 @@ def run_jobs(jobs, method, name):
             snapshot()
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
-    a = pd.DataFrame(rows).sort_values("id")
+    a = pd.DataFrame(rows).sort_values("id", ignore_index=True)
     assert len(a) == len(jobs)
-    return table("E4_" + name + "_gates.csv", a)
+    return table("E4_paar2_gates.csv", a)
 
 
-def compare(jobs, method):
+def compare(jobs):
     verifylock("union")
-    counts = run_jobs(jobs, method, method)
+    counts = run_jobs(jobs)
     sel = pd.read_csv(RESULT / "E4_membership.csv").merge(
         counts, on="id", how="left", validate="m:1"
     )
@@ -239,47 +208,18 @@ def compare(jobs, method):
                 traversal_complete_fraction=g.complete.mean(),
             )
         )
-    a = table("E4_" + method + "_by_pool.csv", pd.DataFrame(rows))
+    a = table("E4_paar2_by_pool.csv", pd.DataFrame(rows))
     anchors = pd.read_csv(RESULT / "E8_anchors.csv").merge(
         counts, on="id", validate="1:1"
     )
     assert len(anchors) == len(pd.read_csv(RESULT / "E8_anchors.csv"))
-    table("E8_" + method + "_anchors.csv", anchors)
+    table("E8_paar2_anchors.csv", anchors)
     best = a.groupby(["field", "family", "model"], as_index=False).best.min()
     match = best.merge(
         anchors[["field", "family", "id", "gates"]], on=["field", "family"], how="left"
     )
     match["delta"] = match.best - match.gates
-    table("E8_" + method + "_comparison.csv", match)
+    table("E8_paar2_comparison.csv", match)
     # No full-pool oracle here. Report the fraction of strict wins over Direct
     # separately, without assigning a hit rate to a partial shortlist.
-    return paired_table(a, "E9_" + method + "_shortlist", ["family"])
-
-
-def complete_pool(early=False):
-    if BP_SCOPE != "pool":
-        return
-    verifylock("union")
-    verifylock("labels")
-    rows = []
-    sequence = sorted(CELLS, key=lambda t: (t[1] != C4, t[1] != C8, t[1] == "hc"))
-    for p, f in tqdm(sequence, desc="BP full 4 bit" if early else "BP full 100%"):
-        if early and f != C4:
-            continue
-        y = labelled(p, f)
-        jobs = y.assign(field=p, family=f)
-        counts = run_jobs(jobs, "bp", "bp_all_" + p + "_" + f)
-        bp = y.id.map(counts.set_index("id").gates)
-        assert bp.notna().all()
-        from evaluation import measure
-
-        for seed in SEEDS:
-            d = main_scores(p, f, seed)
-            rec = pd.DataFrame(measure(d, y.assign(paar=bp), MODELS))
-            rows.append(rec.assign(field=p, family=f, seed=seed))
-        table(f"E4_full_BP_{p}_{f}.csv.gz", pd.concat(rows[-len(SEEDS) :]))
-    if early:
-        a = table("E4_full_BP_w4.csv.gz", pd.concat(rows))
-        return paired_table(a.loc[a.budget == 0.01], "E9_full_BP_w4", ["family"])
-    a = table("E4_full_BP.csv.gz", pd.concat(rows))
-    return paired_table(a.loc[a.budget == 0.01], "E9_full_BP", ["family"])
+    return paired_table(a, "E9_paar2_shortlist", ["family"])

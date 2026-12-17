@@ -48,34 +48,22 @@ def sizes(f):
     return sorted({x for x in SIZES if x <= SPLITS[f][-1]} | {SPLITS[f][-1]})
 
 
-def modes(f):
-    if f in BASE:
-        return ("field", "family", "low_high")
-    if f == "hc":
-        return ("family",)
-    return ("field", "width")
-
-
 SEEDS = [619, 1777, 2713, 4013, 5653]
-ML = [
+DETECTORS = [
     "OCSVM",
-    "IForest",
-    "LOF",
-    "ECOD",
-    "COPOD",
     "DeepSVDD",
+    "IForest",
     "QCAD",
+    "LOF",
     "Directional",
-    "Adaptive",
+    "COPOD",
+    "ECOD",
 ]
-MODELS = ["Direct", *ML]
+MODELS = ["Direct", *DETECTORS, "Adaptive"]
+ABLATION = ["OCSVM", "DeepSVDD", "IForest", "LOF", "COPOD", "ECOD"]
 SIZES = [1000, 5000, 10000, 20000, 50000, 100000]
-EXPLAIN = 10000
-REPEATS = 3
 DRAWS = 20000
-P2_NODES = int(os.environ.get("MDS_PAAR2_NODES", "4096"))
-BP_SCOPE = st.BP_SCOPE
-assert P2_NODES >= 0
+P2_NODES = 4096
 
 
 def sha(path):
@@ -89,9 +77,9 @@ def sha(path):
 def source_files():
     return [ROOT / "requirements.txt", ROOT / "README.md"] + [
         p
-        for b in (HERE, ROOT, ROOT / "design", ROOT / "tests", ROOT / "tools")
+        for b in (HERE, ROOT, ROOT / "tests")
         for p in sorted(b.iterdir())
-        if p.suffix in {".cpp", ".py", ".ipynb", ".json", ".gz"}
+        if p.suffix in {".cpp", ".py", ".ipynb"}
     ]
 
 
@@ -100,8 +88,9 @@ def settings():
         fields=sorted({p for p, _ in CELLS}),
         families=FAMILIES,
         models=MODELS,
+        detectors=DETECTORS,
+        calibrated_hybrid="Adaptive",
         cells=CELLS,
-        e6_modes={f: modes(f) for f in FAMILIES},
         splits=SPLITS,
         size=SIZE,
         fit=FIT,
@@ -112,10 +101,7 @@ def settings():
         workers=WORKERS,
         primary="mean per-pool best Paar1 over training seeds, paired vs Direct; Holm over 45 contrasts",
         e4="all groups, first prespecified seed, top 1% per method, plus anchors",
-        bp_scope=BP_SCOPE,
         paar2_nodes=P2_NODES,
-        explain=EXPLAIN,
-        permutations=REPEATS,
         draws=DRAWS,
     )
 
@@ -146,8 +132,10 @@ def begin(stage):
         )
     if not env.exists():
         write_json(env, cfg)
-    if stage > 1 and not (LOCK / f"{stage - 1:02}.ok").is_file():
-        raise RuntimeError("Missing previous notebook")
+    for i in range(1, stage):
+        checkpoint = LOCK / f"{i:02}.ok"
+        if not checkpoint.is_file() or checkpoint.read_text().strip() != sha(env):
+            raise RuntimeError(f"Missing or invalid checkpoint for stage {i:02}")
     print("Stage", stage, "·", OUT, flush=True)
 
 

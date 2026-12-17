@@ -2,10 +2,7 @@
 
 from protocol import (
     CELLS,
-    DATA,
-    EXPLAIN,
     MODELS,
-    REPEATS,
     RESULT,
     SEEDS,
     sizes,
@@ -23,39 +20,8 @@ from cohorts import ANCHORS, expand
 from dataset import Generator
 from scipy.stats import spearmanr
 
-from evaluation import labelled, measure
+from evaluation import labelled
 from scoring import CORE, main_scores
-
-
-def perm_report():
-    rows = []
-    for p, f in tqdm(CELLS, desc="E7 permutations"):
-        y = labelled(p, f).iloc[:EXPLAIN]
-        d = main_scores(p, f, SEEDS[0]).iloc[:EXPLAIN]
-        base = pd.DataFrame(measure(d, y, MODELS, [0.01])).set_index(["pool", "model"])
-        for col in CORE:
-            for r in range(REPEATS):
-                z = pd.read_pickle(DATA / f"perm_{p}_{f}_{col}_{r}.pkl")
-                cur = pd.DataFrame(measure(z, y, MODELS, [0.01])).set_index(
-                    ["pool", "model"]
-                )
-                rows.append(
-                    pd.DataFrame(
-                        {
-                            "extra_gates": cur.best - base.best,
-                            "hit_loss": base.hit - cur.hit,
-                        }
-                    )
-                    .reset_index()
-                    .assign(field=p, family=f, feature=col, repeat=r)
-                )
-    a = table("E7_permutation.csv", pd.concat(rows))
-    return table(
-        "E7_importance.csv",
-        a.groupby(["family", "feature", "model"], as_index=False)[
-            ["extra_gates", "hit_loss"]
-        ].mean(),
-    )
 
 
 def explain():
@@ -193,13 +159,12 @@ def anchors():
         "E8_literature.csv",
         pd.DataFrame(
             [
-                ["FSE_SKOP15_i_8x8_8", 430, 428, 348],
-                ["FSE_LiuSim16_8x8_8", 464, 447, None],
+                ["FSE_SKOP15_i_8x8_8", 430, 348],
+                ["FSE_LiuSim16_8x8_8", 464, None],
             ],
             columns=[
                 "KLSW_id",
                 "reported_paar1",
-                "reported_bp",
                 "xiang_2020_last_column",
             ],
         ),

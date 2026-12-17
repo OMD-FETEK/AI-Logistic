@@ -1,8 +1,6 @@
 """Paired inference. Never count seeds, nested lists or candidates as independent pools."""
 
 from protocol import (
-    CELLS,
-    modes,
     DRAWS,
     MODELS,
     RESULT,
@@ -119,9 +117,4 @@ def inference():
         "E9_hc200_sensitivity",
         ["family"],
     )
-    s = pd.read_csv(RESULT / "E6_by_pool.csv.gz").query("budget==0.01")
-    expected = {(p, f, mode) for p, f in CELLS for mode in modes(f)}
-    if set(zip(s.field, s.family, s.transfer)) != expected:
-        raise ValueError("E6 inputs do not match the current study design")
-    paired_table(s, "E9_transfer_exploratory", ["transfer", "family"])
     return main

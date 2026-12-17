@@ -1,9 +1,6 @@
 """Paper constructions and versioned, label-free sampling for the ML comparison."""
 
-import gzip
-import hashlib
 import itertools
-import json
 import random
 from collections import Counter
 from functools import reduce
@@ -12,7 +9,6 @@ from protocol import (
     BASE,
     CELLS,
     DATA,
-    ROOT,
     SIZE,
     SPLITS,
     bits,
@@ -30,36 +26,59 @@ from protocol import (
 from cohorts import expand, paper_search, ANCHORS
 from dataset import Generator
 
-DESIGN = ROOT / "design"
+BURN_IN = 100_000
+HC_RESERVED = 8_000
 
 
 def coefs(h):
     return bytes(sorted(bytes.fromhex(h[:16])))
 
 
-def prior(p, f, g):
-    raw = gzip.decompress((DESIGN / f"prior_{p}_{f}.gz").read_bytes())
-    assert len(raw) % 11 == 0
-    for j in range(0, len(raw), 11):
-        row = raw[j : j + 8]
-        a = expand(f, row)
-        yield (
-            a.hex(),
-            g.key(a).hex(),
-            ["train", "dev", "test"][raw[j + 8]],
-            int.from_bytes(raw[j + 9 : j + 11], "little"),
-        )
+def hc_exclusions(p, g):
+    """Recreate the HC holdout boundary using independent subspace sampling."""
+    rng = random.Random(seedof("journal-sources", p, "hc"))
+    protected = {
+        g.key(expand(f, bytes.fromhex(h))) for pp, _, f, h, *_ in ANCHORS if pp == p
+    }
+    keys = set()
+    while len(keys) < HC_RESERVED:
+        space = [0]
+        while len(space) < 8:
+            b = rng.randrange(1, 256)
+            if b not in space:
+                space.extend([x ^ b for x in space])
+        z = rng.choice([i for i in range(1, 256) if i not in space])
+        h = bytes(g.inv[x ^ z] for x in space)
+        norm = g.inv[reduce(xor, h)]
+        key = g.key(expand("hc", h.translate(g.m[norm])))
+        if key not in protected:
+            keys.add(key.hex())
+    return keys
 
 
-def replay(p, f, g):
-    stem = p + "_" + f
-    mask = np.unpackbits(
-        np.frombuffer(
-            gzip.decompress((DESIGN / (stem + ".gz")).read_bytes()), dtype=np.uint8
+def cost_cohorts(p, g):
+    """Generate both cost-ordered cohorts in sequence with shared exclusions."""
+    # Two extra published Hadamard orderings are excluded for modulus 1C3.
+    refs = [(ff, bytes.fromhex(h)) for pp, _, ff, h, *_ in ANCHORS if pp == p]
+    if p == "1c3":
+        refs.extend(
+            ("hadamard", bytes.fromhex(h))
+            for h in ("01020370049105e1", "010208384891e10a")
         )
-    )
+    used = {g.key(expand(ff, row)) for ff, row in refs}
+    multisets = {bytes(sorted(row)) for _, row in refs}
+    used.update(bytes.fromhex(k) for k in hc_exclusions(p, g))
+    # Hadamard signatures and coefficient multisets constrain the circulant search.
+    for f in BASE:
+        yield f, cost_ordered(p, f, g, used, multisets)
+
+
+def cost_ordered(p, f, g, used, multisets):
+    """Reserve a prefix of distinct signatures, then screen for both kinds of duplicates."""
+    n = sum(SPLITS[f])
+    skipped = 0
     rows = []
-    # Check the original stream before any historical exclusions.
+    # Validate published anchors before excluding the calibration prefix.
     targets = {
         coefs(h): (uid, (direct - 448) // 8)
         for pp, uid, ff, h, direct, _ in ANCHORS
@@ -68,36 +87,45 @@ def replay(p, f, g):
     minima, found = {}, {}
     stream = paper_search(g, f)
     try:
-        for draw in tqdm(
-            range(1, int(np.flatnonzero(mask)[-1]) + 1), desc=stem + " MDS stream"
-        ):
-            a, t, c = next(stream)
-            minima.setdefault(t, c)
-            if len(found) < len(targets):
-                h = bytes(sorted(a[:8]))
-                if h in targets:
-                    uid, expected = targets[h]
-                    assert minima[t] == c == expected
-                    found.setdefault(
-                        uid,
-                        dict(
-                            id=uid,
-                            field=p,
-                            family=f,
-                            ls_type=t,
-                            min_cost=c,
-                            draw=draw,
-                            first_row=a[:8].hex(),
-                        ),
-                    )
-            if mask[draw]:
+        with tqdm(total=BURN_IN + n, desc=f"{p} {f} signatures") as bar:
+            for draw, (a, t, c) in enumerate(stream, 1):
+                minima.setdefault(t, c)
+                if len(found) < len(targets):
+                    h = bytes(sorted(a[:8]))
+                    if h in targets:
+                        uid, expected = targets[h]
+                        assert minima[t] == c == expected
+                        found.setdefault(
+                            uid,
+                            dict(
+                                id=uid,
+                                field=p,
+                                family=f,
+                                ls_type=t,
+                                min_cost=c,
+                                draw=draw,
+                                first_row=a[:8].hex(),
+                            ),
+                        )
+                key = g.key(a)
+                coeff = bytes(sorted(a[:8]))
+                if key in used or (skipped == BURN_IN and coeff in multisets):
+                    continue
+                used.add(key)
+                multisets.add(coeff)
+                bar.update()
+                if skipped < BURN_IN:
+                    skipped += 1
+                    continue
                 assert g.lib.mds(a)
-                rows.append((a.hex(), g.key(a).hex(), draw, t, c))
+                rows.append((a.hex(), key.hex(), draw, t, c))
+                if len(rows) == n:
+                    break
     finally:
         stream.close()
-    assert len(found) == len(targets)
+    assert len(rows) == n and len(found) == len(targets)
     if found:
-        table("E1_stream_" + stem + ".csv", pd.DataFrame(found.values()))
+        table(f"E1_stream_{p}_{f}.csv", pd.DataFrame(found.values()))
     return pd.DataFrame(
         rows, columns=["matrix_hex", "group_key", "draw", "ls_type", "coefficient_cost"]
     )
@@ -139,8 +167,8 @@ def hc_rows(g):
 
 
 def hc(p, g):
-    known = {k for _, k, _, _ in prior(p, "hc", g)}
-    assert len(known) == 8000
+    known = hc_exclusions(p, g)
+    assert len(known) == HC_RESERVED
     rows = []
     for basis, row in tqdm(hc_rows(g), desc="HC all minors"):
         a = expand("hc", row)
@@ -148,7 +176,7 @@ def hc(p, g):
         k = g.key(a).hex()
         rows.append((a.hex(), k, bytes(basis).hex(), k in known))
     d = pd.DataFrame(rows, columns=["matrix_hex", "group_key", "basis_z1", "prior"])
-    assert d.group_key.is_unique and d.prior.sum() == 8000
+    assert d.group_key.is_unique and d.prior.sum() == HC_RESERVED
     anchors = {coefs(h) for field, _, f, h, *_ in ANCHORS if field == p and f == "hc"}
     assert anchors <= set(d.matrix_hex.map(coefs))
     # Keep pilot and literature examples out of the held-out pools.
@@ -226,13 +254,6 @@ def split(p, f, d):
     d["pool"] = d.groupby("split").cumcount() // SIZE
     d["id"] = p + "-" + f + "-v2-" + d.index.astype(str)
     d["tie"] = np.random.default_rng(seedof("tie2", p, f)).permutation(n)
-    if f in BASE:
-        h = hashlib.sha256(d.to_csv(index=False).encode()).hexdigest()
-        assert h == json.loads((DESIGN / "cohorts.json").read_text())[p + "_" + f], (
-            p,
-            f,
-            h,
-        )
     return d
 
 
@@ -259,22 +280,15 @@ def create():
     used = {}
     for p, f in CELLS:
         g = Generator(p, order(f))
-        if f in BASE:
-            pilot = pd.DataFrame(
-                prior(p, f, g),
-                columns=["matrix_hex", "group_key", "split", "pool"],
-            )
-            save("pilot", p, f, pilot)
         path = DATA / f"fresh_{p}_{f}.pkl"
         if not path.exists():
-            d = (
-                replay(p, f, g)
-                if f in BASE
-                else hc(p, g)
-                if f == "hc"
-                else cauchy(p, f, g)
-            )
-            save("fresh", p, f, split(p, f, d))
+            if f in BASE:
+                # If interrupted during either stream, replay both selection steps.
+                for family, cohort in cost_cohorts(p, g):
+                    save("fresh", p, family, split(p, family, cohort))
+            else:
+                d = hc(p, g) if f == "hc" else cauchy(p, f, g)
+                save("fresh", p, f, split(p, f, d))
         d = get("fresh", p, f)
         if order(f) == 8:
             keys = used.setdefault(p, set())
@@ -305,6 +319,6 @@ def create():
             )
     filelock(
         "inputs",
-        [p for tag in ["x", "pilot", "paper"] for p in DATA.glob(tag + "_*.pkl")],
+        [p for tag in ["x", "paper"] for p in DATA.glob(tag + "_*.pkl")],
     )
     return table("E1_splits.csv", pd.DataFrame(report))

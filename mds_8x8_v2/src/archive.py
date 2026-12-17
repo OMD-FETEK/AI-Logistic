@@ -21,7 +21,8 @@ def package(tag):
             p for p in RESULT.rglob("*") if p.is_file() and not p.name.endswith(".tmp")
         ]
     if tag == "tables":
-        files.extend(p for p in (RESULT / "figures").rglob("*") if p.is_file())
+        for folder in ("figures", "tables"):
+            files.extend(p for p in (RESULT / folder).rglob("*") if p.is_file())
     files += list(LOCK.glob("*")) + list(EXE.glob("*.ipynb"))
     dst = OUT / ("e1_e9_" + tag + ".zip")
     tmp = dst.with_suffix(".tmp")

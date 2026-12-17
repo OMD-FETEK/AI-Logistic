@@ -9,11 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import dataset, study
-from datasets import cauchy_stream, hc_rows, xy_signature
+import dataset, study, synthesis, protocol
+from datasets import hc_exclusions, HC_RESERVED, cauchy_stream, hc_rows, xy_signature
 from cohorts import ANCHORS, expand
 from circuits import binary, circuit, verify
-from protocol import BP_SCOPE, CELLS, C4, C8, MODELS, SEEDS, bits, order, np, pd
+from protocol import CELLS, C4, C8, MODELS, SEEDS, bits, order, np, pd
 from stats import paired, holm
 
 
@@ -26,9 +26,7 @@ class Checks(unittest.TestCase):
         for module in (study, dataset):
             cls.enterClassContext(patch.object(module, "BIN", cls.work))
         study.build()
-        for name in (
-            ["density", "paar2"] if BP_SCOPE == "off" else ["density", "bp", "paar2"]
-        ):
+        for name in ("density", "paar2"):
             subprocess.run(
                 [
                     "c++",
@@ -94,6 +92,7 @@ class Checks(unittest.TestCase):
     def test_hc(self):
         for p in ["11b", "1c3"]:
             g = dataset.Generator(p)
+            self.assertEqual(len(hc_exclusions(p, g)), HC_RESERVED)
             rows = hc_rows(g)
             self.assertEqual(len(rows), 11811)
             if p == "11b":
@@ -112,40 +111,41 @@ class Checks(unittest.TestCase):
                 h = next(cauchy_stream("13", dataset.Generator("13", 4), "paper"))[0]
                 m = binary(h, "13")
             raw = f"1\n{n} {n}\n" + "\n".join(" ".join(map(str, r)) for r in m) + "\n"
-            for method, arg in [
-                ("bp", str(self.work / f"check{n}")),
-                ("paar2", "4096"),
-            ]:
-                if method == "bp" and BP_SCOPE == "off":
-                    continue
-                slp = subprocess.check_output(
-                    [self.work / method, arg],
-                    text=True,
-                    input=raw,
-                    stderr=subprocess.DEVNULL,
+            slp = subprocess.check_output(
+                [self.work / "paar2", "4096"], text=True, input=raw
+            )
+            count = verify(slp, m, 0)
+            self.assertGreater(count, 0)
+            self.assertLessEqual(count, int(m.sum()) - n)
+
+    def test_paar2_queue_and_replay(self):
+        rows = []
+        for p in ("13", "19"):
+            h = next(cauchy_stream(p, dataset.Generator(p, 4), "paper"))[0]
+            rows.append(
+                dict(
+                    id="row-" + p,
+                    field=p,
+                    matrix_hex=h,
+                    paar=self.native("paar_all", p, h).paar,
                 )
-                count = verify(slp, m, 0)
-                self.assertGreater(count, 0)
-                self.assertLessEqual(count, int(m.sum()) - n)
-
-    def test_field_images(self):
-        from transfers import exclude_images
-
-        for source, target in [("13", "19"), ("19", "13"), ("11b", "1c3")]:
-            g = dataset.Generator(source, 4)
-            a = pd.DataFrame(
-                itertools.islice(cauchy_stream(source, g, "paper"), 16),
-                columns=["matrix_hex", "group_key", "x_hex", "y_hex", "draw"],
             )
-            self.assertEqual(
-                len(
-                    exclude_images(
-                        a, source, target, a.iloc[:1].assign(group_key="unknown")
-                    )
-                ),
-                len(a),
-            )
-            self.assertEqual(len(exclude_images(a, source, source, a)), 0)
+        with (
+            patch.object(synthesis, "BIN", self.work),
+            patch.object(synthesis, "RESULT", self.work / "results"),
+            patch.object(protocol, "RESULT", self.work / "results"),
+        ):
+            synthesis.RESULT.mkdir(exist_ok=True)
+            jobs = pd.DataFrame(rows)
+            first = synthesis.run_jobs(jobs)
+            with patch.object(
+                synthesis.sp,
+                "check_output",
+                side_effect=AssertionError("unexpected repeat"),
+            ):
+                replay = synthesis.run_jobs(jobs)
+            pd.testing.assert_frame_equal(first, replay)
+            self.assertTrue(first.nodes.le(protocol.P2_NODES).all())
 
     def test_plan(self):
         self.assertEqual(len(CELLS), 10)

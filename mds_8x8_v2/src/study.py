@@ -8,7 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SRC = HERE
-from run_scope import OUT as OUT, BP_SCOPE as BP_SCOPE
+from paths import OUT as OUT
 
 DATA, RESULT, LOCK, BIN = [OUT / n for n in ["data", "results", "locks", "bin"]]
 import numpy as np

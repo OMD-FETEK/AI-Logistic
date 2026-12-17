@@ -16,7 +16,6 @@ from protocol import (
     MODELS,
     SEEDS,
     sizes,
-    modes,
     np,
     pd,
     put,
@@ -94,6 +93,21 @@ def scale_scores():
     from protocol import filelock
 
     filelock("scale", list(DATA.glob("scale_*.pkl")))
+
+
+def seal_scores():
+    """Require complete model and ablation score files before opening test labels."""
+    from protocol import RESULT, filelock
+
+    paths = [RESULT / "dev_choices.csv"]
+    for p, f in CELLS:
+        paths.append(DATA / f"ablate_{p}_{f}.pkl")
+        for seed in SEEDS:
+            paths.append(DATA / f"main_{p}_{f}_{seed}.pkl")
+            if f == "hc":
+                paths.append(DATA / f"main_small_{p}_{f}_{seed}.pkl")
+    filelock("blind", paths)
+    print("Sealed", len(paths), "score and calibration files.")
 
 
 def labelled(p, f):
@@ -217,21 +231,6 @@ def compare():
                 )
             )
     table("E5_calls.csv", pd.DataFrame(rows))
-    return s[s.budget == 0.01]
-
-
-def transfer_results():
-    a = []
-    for p, f in tqdm(CELLS, desc="E6"):
-        y = labelled(p, f)
-        for mode in modes(f):
-            d = pd.read_pickle(DATA / f"shift_{mode}_{p}_{f}.pkl")
-            a.append(
-                pd.DataFrame(measure(d, y, MODELS)).assign(
-                    field=p, family=f, transfer=mode
-                )
-            )
-    s = summary("E6", a, ["transfer"])
     return s[s.budget == 0.01]
 
 
