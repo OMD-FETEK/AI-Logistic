@@ -10,7 +10,6 @@ from protocol import (
     SEEDS,
     sizes,
     order,
-    FAMILIES,
     np,
     pd,
     rank,
@@ -244,34 +243,3 @@ def anchors():
                     )
                 )
     return table("E8_comparison.csv", pd.DataFrame(results))
-
-
-def chart():
-    import matplotlib.pyplot as plt
-
-    d = pd.read_csv(RESULT / "E3_summary.csv")
-    fig, axes = plt.subplots(2, 3, figsize=(13, 8), layout="constrained")
-    for ax, f in zip(axes.flat, FAMILIES):
-        for m in MODELS:
-            z = d[(d.family == f) & (d.model == m)]
-            ax.plot(
-                z.budget * 100,
-                z.regret,
-                marker=".",
-                label=m,
-                linewidth=2 if m == "Direct" else 1.4,
-            )
-        ax.set(
-            xscale="log",
-            title=f.title(),
-            xlabel="Synthesis budget (%)",
-            ylabel="Mean excess Paar1 gates",
-        )
-        ax.grid(alpha=0.2)
-    axes.flat[-1].axis("off")
-    axes.flat[-1].legend(
-        *axes.flat[0].get_legend_handles_labels(), loc="center", frameon=False
-    )
-    fig.savefig(RESULT / "budget.pdf")
-    fig.savefig(RESULT / "budget.png", dpi=180)
-    plt.close(fig)

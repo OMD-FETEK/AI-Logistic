@@ -13,7 +13,7 @@ import dataset, study
 from datasets import cauchy_stream, hc_rows, xy_signature
 from cohorts import ANCHORS, expand
 from circuits import binary, circuit, verify
-from protocol import CELLS, C4, C8, MODELS, SEEDS, bits, order, np, pd
+from protocol import BP_SCOPE, CELLS, C4, C8, MODELS, SEEDS, bits, order, np, pd
 from stats import paired, holm
 
 
@@ -26,7 +26,9 @@ class Checks(unittest.TestCase):
         for module in (study, dataset):
             cls.enterClassContext(patch.object(module, "BIN", cls.work))
         study.build()
-        for name in ("density", "bp", "paar2"):
+        for name in (
+            ["density", "paar2"] if BP_SCOPE == "off" else ["density", "bp", "paar2"]
+        ):
             subprocess.run(
                 [
                     "c++",
@@ -114,6 +116,8 @@ class Checks(unittest.TestCase):
                 ("bp", str(self.work / f"check{n}")),
                 ("paar2", "4096"),
             ]:
+                if method == "bp" and BP_SCOPE == "off":
+                    continue
                 slp = subprocess.check_output(
                     [self.work / method, arg],
                     text=True,

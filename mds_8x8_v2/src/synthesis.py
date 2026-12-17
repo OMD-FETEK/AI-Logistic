@@ -1,4 +1,4 @@
-"""Paar-II sensitivity and untruncated Boyar-Peralta on a fixed union or full test."""
+"""Paar-II sensitivity and optional Boyar-Peralta verification."""
 
 import subprocess as sp
 import time
@@ -39,10 +39,8 @@ def plan():
     verifylock("blind")
     verifylock("inputs")
     verifylock("labels")
-    for name, src in [
-        ("bp", HERE / "bp.cpp"),
-        ("paar2", HERE / "paar2.cpp"),
-    ]:
+    for name in ["paar2"] if BP_SCOPE == "off" else ["paar2", "bp"]:
+        src = HERE / f"{name}.cpp"
         sp.run(
             [
                 "c++",
@@ -93,6 +91,8 @@ def plan():
 
 
 def one(job, method):
+    if method == "bp" and BP_SCOPE == "off":
+        raise RuntimeError("BP is disabled for this run")
     uid = job.id
     folder = RESULT / method / uid[-3:]
     folder.mkdir(exist_ok=True, parents=True)

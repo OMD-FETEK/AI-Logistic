@@ -74,8 +74,8 @@ EXPLAIN = 10000
 REPEATS = 3
 DRAWS = 20000
 P2_NODES = int(os.environ.get("MDS_PAAR2_NODES", "4096"))
-BP_SCOPE = os.environ.get("MDS_BP_SCOPE", "pool")
-assert P2_NODES >= 0 and BP_SCOPE in ["union", "pool"]
+BP_SCOPE = st.BP_SCOPE
+assert P2_NODES >= 0
 
 
 def sha(path):
@@ -141,7 +141,7 @@ def begin(stage):
     current = json.loads(json.dumps(cfg))
     if env.exists() and json.loads(env.read_text()) != current:
         raise RuntimeError(
-            "Code, dependencies or protocol changed. Move runs/e1_e9 to a backup before a new run."
+            "Code, dependencies or protocol changed. Move the current run directory to a backup before a new run."
         )
     if not env.exists():
         write_json(env, cfg)

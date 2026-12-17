@@ -50,19 +50,20 @@ class LiveNotebook(NotebookClient):
 
 # Restore the server settings before importing protocol (module-level constants).
 # Explicit overrides still undergo the usual environment validation.
+sys.path.insert(0, str(HERE / "src"))
+from run_scope import OUT, BP_SCOPE
+
 if __name__ == "__main__":
-    env = HERE / "runs/e1_e9/results/environment.json"
+    env = OUT / "results/environment.json"
     if env.is_file():
         prior = json.loads(env.read_text())["protocol"]
         for key, field in [
             ("MDS_JOBS", "workers"),
-            ("MDS_BP_SCOPE", "bp_scope"),
             ("MDS_PAAR2_NODES", "paar2_nodes"),
         ]:
             os.environ.setdefault(key, str(prior[field]))
 
-sys.path.insert(0, str(HERE / "src"))
-from protocol import LOCK, OUT, begin, complete
+from protocol import LOCK, begin, complete
 
 
 def run(path):
@@ -103,6 +104,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("Journal already running")
+    print("BP scope", BP_SCOPE, flush=True)
     begin(1)
     stages = [s for s in notebooks if int(s) < 90] if stage == "all" else [stage]
     from archive import package
@@ -118,7 +120,9 @@ def main():
         else:
             run(nb)
         if s in ["08", "09"]:
-            tag = "before_BP" if s == "08" else "complete"
+            tag = (
+                "paar1" if s == "08" else ("no_bp" if BP_SCOPE == "off" else "complete")
+            )
             if not finished or not (OUT / f"e1_e9_{tag}.zip").exists():
                 if s == "09":
                     package("tables")

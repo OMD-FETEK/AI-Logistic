@@ -1,6 +1,6 @@
 # ML screening of lightweight MDS diffusion layers
 
-This standalone artifact ranks matrices under a fixed circuit-synthesis budget. Direct XOR is the only traditional ranking baseline. All ten rankers receive the same candidate IDs and deterministic tie keys. The primary endpoint is the mean of the lowest verified Paar1 cost reached with ten calls per 1,000 candidates. BP is the secondary synthesis endpoint. These costs describe realizable circuits. They do not certify minimum circuit complexity.
+This standalone artifact ranks matrices under a fixed circuit-synthesis budget. Direct XOR is the only traditional ranking baseline. All ten rankers receive the same candidate IDs and deterministic tie keys. The primary endpoint is the mean of the lowest verified Paar1 cost reached with ten calls per 1,000 candidates. Bounded Paar2 synthesis checks the stability of the shortlist. BP is optional and disabled by default. These costs describe realizable circuits. They do not certify minimum circuit complexity.
 
 ## Reproduce
 
@@ -16,9 +16,23 @@ caffeinate -i python -u run.py all 2>&1 | tee -a e1_e9_v2.log
 
 On Linux omit caffeinate. The runner executes the nine numbered notebooks in order, shows tqdm, saves executed notebooks, locks one process per output directory and resumes completed stages. Repeat the last command after interruption. Use `python run.py 09` for the synthesis stage alone after 08. Code, dependency, compiler or protocol changes require a fresh output directory. Keep the existing directory as a backup.
 
-Default concurrency is up to six workers. Set MDS_JOBS before the first run to change it. The default MDS_BP_SCOPE=pool covers all 626,000 held-out matrices, with no BP search timeout. A dense 64-bit circuit can take a very long time. Plan for hundreds of thousands of files and substantial free disk space. The alternative MDS_BP_SCOPE=union is a separate, shortlist-only study. It cannot support full-pool BP regret or hit rates. MDS_PAAR2_NODES defaults to 4096 visited states per candidate. Each truncated traversal is flagged. Setting it to zero requests exhaustive Paar2 search.
+The default run has bp_scope set to off. It skips BP compilation, the BP comparison to Kranz, the shortlist BP pass and full-pool BP. Run all nine notebooks to include the bounded Paar2 comparison. The default MDS_PAAR2_NODES is 4096 states per candidate. The exported traversal flags indicate truncation. Results apply to this computational budget. MDS_JOBS controls concurrency and defaults to at most six workers.
 
-All outputs are under `runs/e1_e9/`. Before entering 09 the runner writes `e1_e9_before_BP.zip`. In full mode 09 runs the four-bit Table 4 audit and the complete four-bit test first, then saves an interim `e1_e9_tables.zip`. The same tables archive is refreshed at completion. Check `results/E4_progress.json` for active jobs and `data/state/` for per-circuit progress. The runner also produces `e1_e9_BP_union.zip` after the shortlist and `e1_e9_complete.zip` after all stages. Each archive has a SHA-256 sidecar. Progress logs and incomplete state belong to the server.
+Outputs are under `runs/e1_e9_no_bp/`. Stage 08 writes `e1_e9_paar1.zip` with the primary results and figures. Stage 09 writes `e1_e9_tables.zip` with summary tables and figures, and `e1_e9_no_bp.zip` with all results and verified circuits. Archives have SHA-256 sidecars. This run directory is separate from earlier versions. Existing checkpoints in `runs/e1_e9/` remain untouched. A previous process already executing BP will continue until stopped.
+
+Optional extensions use separate directories. Set MDS_BP_SCOPE to union or pool before the first stage only if BP is explicitly required. Both modes add the four-bit Table 4 audit and shortlist BP. Pool additionally synthesizes the entire main test set without a timeout. The only BP claims supported by the default run are clearly attributed published values. Report the absence of BP validation as a limitation.
+
+## Manuscript figures
+
+The stage 08 notebook renders three English-language figures in `results/figures/`. Use the vector PDFs at 178 mm width. SVG and 600 dpi PNG files, source CSV tables, input digests and draft captions accompany them. Figure 1 shows all nine ML models against Direct XOR. Figure 2 compares minimum-hit probabilities at five budgets. Figure 3 presents paired effects and pointwise uncertainty alongside multiplicity-adjusted tests. Figures 2 and 3 highlight Directional and Adaptive as a descriptive subset. All five datasets are shown.
+
+To redraw from exported tables without fitting models or running circuit synthesis, run
+
+```sh
+python src/figures.py /path/to/results --out paper_figures
+```
+
+Supply E9_primary.csv and E3_summary.csv in that directory. The preliminary export named Paar1_summary.csv is also accepted. Do not mix tables from different experiments. Replace preliminary plots with the stage 08 output for the manuscript.
 
 ## Experimental units
 
@@ -52,8 +66,8 @@ Hadamard and circulant were explored previously. Their reruns provide reproducib
 ## Analysis
 
 * **E1** exports candidates, features, split counts, search checks and seeds. **E2** ablates coefficient, field, diffusion and sharing features. **E3** evaluates OCSVM, Isolation Forest, LOF, ECOD, COPOD, Deep SVDD, QCAD, Directional and Adaptive against Direct. Core inputs are binary weight, matching gain, peak and upper-tail overlap, conflict rate and Jaccard dispersion. Scores rank high first. Direct orders by increasing binary weight minus the number of outputs. Directional uses oriented one-sided neighbor distances. Adaptive mixes Direct and conditional tail ranks using a development-only grid. It uses Paar1 labels for calibration and may choose zero weight. It must be described as label-assisted.
-* Use up to 8,192 training examples per replicate and five fixed seeds. Deep SVDD trains on complete 512-row batches. Some scores depend on the query pool. Score manifests, including the separate raw Cauchy audit, are sealed before test synthesis. **E4** compares Paar2 and BP on the union of the top 1% for the first seed plus published anchors. Full BP uses all five seeds and all budgets. Synthesis costs are evaluation labels.
+* Use up to 8,192 training examples per replicate and five fixed seeds. Deep SVDD trains on complete 512-row batches. Some scores depend on the query pool. Score manifests, including the separate raw Cauchy audit, are sealed before test synthesis. **E4** compares bounded Paar2 costs on the union of the top 1% for the first seed plus published anchors. Full BP, if explicitly enabled, uses all five seeds and all budgets. Synthesis costs are evaluation labels.
 * **E5** measures nested candidate counts up to the available test size, synthesis calls and timing. **E6** evaluates cross-field transfer for Hadamard, circulant and Cauchy after filtering field images, cross-family transfer for the 8×8 families, historical low-to-high cost and random controls for Hadamard and circulant, and exploratory cross-width transfer for Cauchy. HC has finite support and uses Hadamard as source. **E7** checks density ties, optimistic tie breaking and permutation sensitivity. **E8** compares published rows and distribution summaries. Blank literature comparisons indicate missing compatible references.
 * **E9** averages the seeds within each pool before computing model minus Direct. Negative deltas favor ML. Use a polynomial-stratified bootstrap, paired two-sided sign flips and Holm adjustment over 45 primary model–dataset contrasts. The inference is conditional on the generated lists and representations. See `E9_per_polynomial.csv` for each representation. HC has just six main pools. Even six strict wins give an exact two-sided p-value of 0.03125 before adjustment. The secondary HC check rescoring 30 pools of 200 with two calls each reuses those same candidates. It is exploratory and cannot count as an independent replication. Report all five rows regardless of outcome.
 
-The main tables are `E1_splits.csv`, `E3_summary.csv`, `E8_Kranz_paar.csv`, `E8_Kranz_bp.csv`, `E9_primary.csv`, `E9_hc200_sensitivity.csv` and `E9_full_BP.csv`. The raw Kranz comparisons are descriptive because each modulus contributes just one random list.
+The main tables are `E1_splits.csv`, `E3_summary.csv`, `E8_Kranz_paar.csv`, `E9_primary.csv`, `E9_hc200_sensitivity.csv` and `E9_paar2_shortlist.csv`. The raw Kranz comparisons are descriptive because each modulus contributes just one random list.
